@@ -11,6 +11,7 @@ import org.springframework.security.web.authentication.WebAuthenticationDetailsS
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import com.shrysth.finsight.user_auth_service.repositories.RevokedTokenRepository;
 import com.shrysth.finsight.user_auth_service.services.JwtService;
 
 import jakarta.servlet.FilterChain;
@@ -24,6 +25,7 @@ import lombok.RequiredArgsConstructor;
 public class JwtAuthFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
+    private final RevokedTokenRepository revokedTokenRepository;
 
     @Override
     protected void doFilterInternal(
@@ -33,23 +35,27 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 
         final String authHeader = request.getHeader("Authorization");
 
-        // 1. If there is no Bearer token, pass the request along (public endpoints will still work)
         if (authHeader == null || !authHeader.startsWith("Bearer ")) {
             filterChain.doFilter(request, response);
             return;
         }
 
-        // 2. Extract the token (remove "Bearer " prefix)
         final String jwt = authHeader.substring(7);
 
         try {
             final String username = jwtService.extractUsername(jwt);
+            final String jti = jwtService.extractJti(jwt);
             final String role = jwtService.extractRole(jwt);
 
-            // 3. If username exists and user is not already authenticated in this request context
+            // Reject if token has been revoked via /logout
+            if (jti != null && revokedTokenRepository.existsByJti(jti)) {
+                SecurityContextHolder.clearContext();
+                filterChain.doFilter(request, response);
+                return;
+            }
+
             if (username != null && SecurityContextHolder.getContext().getAuthentication() == null) {
                 if (jwtService.isTokenValid(jwt, username)) {
-                    // Prefix role with "ROLE_" as expected by Spring Security's hasRole()
                     SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + role);
 
                     UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
@@ -58,13 +64,10 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                             List.of(authority)
                     );
                     authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-
-                    // 4. Mark the user as authenticated for the duration of this request
                     SecurityContextHolder.getContext().setAuthentication(authToken);
                 }
             }
         } catch (Exception e) {
-            // If token is expired or tampered with, clear context so Spring Security returns 401/403
             SecurityContextHolder.clearContext();
         }
 
