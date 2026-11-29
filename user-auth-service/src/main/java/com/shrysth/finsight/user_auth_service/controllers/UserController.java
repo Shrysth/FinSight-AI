@@ -1,34 +1,48 @@
 package com.shrysth.finsight.user_auth_service.controllers;
 
+import java.util.Map;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.shrysth.finsight.user_auth_service.dtos.UserDTO;
-import com.shrysth.finsight.user_auth_service.entities.User;
+import com.shrysth.finsight.user_auth_service.dtos.LoginRequestDTO;
+import com.shrysth.finsight.user_auth_service.dtos.RegisterRequestDTO;
+import com.shrysth.finsight.user_auth_service.dtos.UserResponseDTO;
 import com.shrysth.finsight.user_auth_service.services.UserService;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 
-
-@RestController 
+@RestController
 @RequestMapping("/api/users")
+@RequiredArgsConstructor
 public class UserController {
 
-    @Autowired 
-    private UserService userService;
+    private final UserService userService;
 
     @PostMapping("/register")
-    public ResponseEntity<String> register(@RequestBody UserDTO user) {
-        return userService.register(user);
+    public ResponseEntity<UserResponseDTO> register(@Valid @RequestBody RegisterRequestDTO registerDTO) {
+        UserResponseDTO createdUser = userService.register(registerDTO);
+        return ResponseEntity.status(HttpStatus.CREATED).body(createdUser);
     }
-    
-    
+
     @PostMapping("/login")
-    public ResponseEntity<String> login(@RequestBody UserDTO user) {
-        return userService.login(user);
+    public ResponseEntity<Map<String,String>> login(@Valid @RequestBody LoginRequestDTO loginDTO) {
+        String message = userService.login(loginDTO);
+        return ResponseEntity.ok(Map.of("token", message));
     }
-    
+
+    @GetMapping("/me")
+    public ResponseEntity<Map<String,String>> getCurrentUser(Authentication authentication) {
+        return ResponseEntity.ok(Map.of(
+                "username", authentication.getName(),
+                "authorities", authentication.getAuthorities().toString()
+        ));
+    }
 }
