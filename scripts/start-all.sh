@@ -13,7 +13,7 @@ if [[ -f .env ]]; then
 fi
 
 # Build each microservice (works with or without a root aggregator pom.xml)
-SERVICES=("eureka_server" "api_gateway" "user_auth_service" "finance_ai_service")
+SERVICES=("eureka_server" "api_gateway" "user_auth_service" "finance-ai-service")
 for dir in "${SERVICES[@]}"; do
   # Fallback to hyphenated folder name if underscore folder doesn't exist
   if [[ ! -d "$dir" ]]; then
@@ -57,7 +57,7 @@ for i in {1..30}; do
 done
 
 start_service "user-auth-service" "user_auth_service" "384m"
-start_service "finance-ai-service" "finance_ai_service" "512m"
+start_service "finance-ai-service" "finance-ai-service" "512m"
 start_service "api-gateway" "api_gateway" "256m"
 
 echo "All 4 FinSight AI services started! Tail logs with: tail -f .run/*.log"
