@@ -1,234 +1,276 @@
-# FinSight AI — Personal Finance & Tax Brief Microservices
+```markdown
+# FinSight AI — Intelligent Personal Finance & Indian Tax Analytics Platform
 
-**FinSight AI** is a Java 21 + Spring Boot microservices application that ingests multi-bank PDF statements (SBI, ICICI, HDFC, etc.), classifies expenses, investments, and savings using **Spring AI (Google Gemini)**, computes Indian Income Tax liabilities for salaried individuals, and generates a downloadable **Personal Financial & Tax Brief PDF** using **OpenPDF**.
-
-Designed specifically to run cleanly inside **GitHub Codespaces (Free Tier / 8 GB RAM)** with zero paid infrastructure dependencies.
+**FinSight AI** is a cloud-native, microservices-based financial intelligence platform built with **Java 21**, **Spring Boot 4.2.0**, **Spring Cloud 2026.0.0**, and **Spring AI 2.1.0 (Google Gemini)**. It ingests raw PDF bank statements, sanitizes sensitive PII before LLM inference, categorizes transactions using structured AI outputs, compares Indian Income Tax liabilities under the **Old vs. New Tax Regimes (FY 2026–27)**, and generates downloadable executive PDF financial reports.
 
 ---
 
-## Key Features
+## Architecture Overview
 
-* **Multi-Bank PDF Ingestion:** Upload statements from multiple banks in a single request, with support for password-protected bank PDFs via **Apache PDFBox**.
-* **Privacy-First PII Masking:** Account numbers, PAN details, and sensitive identifiers are scrubbed via regex in Java before any transaction text reaches the LLM.
-* **AI Transaction Normalization & Advisory:** Uses **Spring AI** structured outputs to normalize diverse bank statement formats into unified categories (Expenses, SIPs/Investments, Income/Savings) and generate actionable habit recommendations.
-* **Deterministic Indian Income Tax Engine:** Calculates exact annual tax liabilities (Old vs. New Tax Regime) and computes a monthly tax-saving reserve target—never relying on LLM arithmetic for tax math.
-* **PDF-In → PDF-Out Deliverable:** Compiles spending breakdowns, tax calculations, and AI recommendations into a formatted, downloadable `.pdf` report via **OpenPDF**.
-* **Stateless JWT Security with Server-Side Logout:** Full authentication flow (`register`, `login`, `logout` with token revocation) enforced at the API Gateway.
+FinSight AI follows a reactive gateway and service-discovery microservices pattern engineered to run reliably within constrained cloud environments (2 vCPU / 8 GB RAM GitHub Codespaces Free Tier) as well as local Windows/Linux workstations.
+
+
+```
+
+```
+                    ┌──────────────────────────────────┐
+                    │           Client / cURL          │
+                    └────────────────┬─────────────────┘
+                                     │ HTTP :8080
+                                     ▼
+                    ┌──────────────────────────────────┐
+                    │           API Gateway            │
+                    │  Spring Cloud Gateway (WebFlux)  │
+                    │    • Stateful JWT Validation     │
+                    │    • X-User-Id Header Injection  │
+                    └───────┬──────────────────┬───────┘
+                            │                  │
+           lb://user-auth-service        lb://finance-ai-service
+                            │                  │
+                            ▼                  ▼
+           ┌────────────────────────┐  ┌───────────────────────────┐
+           │   User Auth Service    │  │    Finance AI Service     │
+           │      Port :8081        │  │        Port :8082         │
+           │                        │  │                           │
+           │ • Registration / Login │  │ • PDFBox Text Extraction  │
+           │ • HS384 JWT + JTI      │  │ • Regex PII Sanitization  │
+           │ • Token Revocation DB  │  │ • Spring AI (Gemini)      │
+           │ • H2 File Persistence  │  │ • FY 2026-27 Tax Engine   │
+           └───────────┬────────────┘  │ • OpenPDF Report Builder  │
+                       │               │ • OpenFeign Auth Client   │
+                       │               └─────────────┬─────────────┘
+                       │                             │
+                       └──────────────┬──────────────┘
+                                      │ Service Registration & Discovery
+                                      ▼
+                    ┌──────────────────────────────────┐
+                    │      Netflix Eureka Server       │
+                    │            Port :8761            │
+                    └──────────────────────────────────┘
+
+```
+
+```
+
+### Core Engineering Highlights
+
+* **Zero-Trust Reactive Edge (`api-gateway`):** A custom reactive `GlobalFilter` validates Bearer JWTs against `user-auth-service` via non-blocking `WebClient`, rejects revoked tokens immediately, and injects trusted `X-User-Id` and `X-User-Role` headers into downstream requests.
+* **Stateful JWT Revocation (`user-auth-service`):** Combines stateless HS384 JWT performance with a server-side `jti` (JWT ID) revocation store in H2, enabling true instant logout (`POST /api/users/logout`).
+* **Privacy-First AI Pipeline (`finance-ai-service`):** Extracts text locally using **Apache PDFBox**, redacts account numbers, PANs, IFSC codes, emails, and phone numbers via `PiiMasker` before calling **Google Gemini** through Spring AI `ChatClient`, and maps responses directly into strongly typed Java DTOs.
+* **Inter-Service Communication:** Uses **OpenFeign** with custom `FeignClientConfig` header propagation so `finance-ai-service` seamlessly fetches user tax preferences and age brackets from `user-auth-service` via Eureka load balancing (`lb://`).
+* **Automated PDF Report Generation:** Builds multi-section financial summaries—complete with category breakdowns, regime comparisons, and savings recommendations—using **OpenPDF**.
+* **Resource-Tuned JVM Footprint:** Orchestration scripts configure explicit heap limits (`-Xmx256m` to `-Xmx512m`) and `-XX:+UseSerialGC` so all four JVMs run comfortably under 1.5 GB total RAM.
 
 ---
 
 ## Tech Stack
 
-| Layer | Technology |
+| Layer | Technologies |
 | :--- | :--- |
-| **Language & Runtime** | Java 21 (Virtual Threads enabled) |
-| **Core Framework** | Spring Boot 4.2.0 |
-| **Microservices & Routing** | Spring Cloud 2026.0.0 (`Paddington`) — Netflix Eureka, Spring Cloud Gateway, OpenFeign |
-| **AI Integration** | Spring AI 2.1.0 (Google Gemini Free Tier API) |
-| **PDF Reading & Writing** | Apache PDFBox (Read/Decrypt) + OpenPDF (Generate Report) |
-| **Security** | Spring Security + JJWT + Revoked Token Store |
-| **Database** | H2 File-Based (Dev/Codespaces) / PostgreSQL (`user_db` & `finance_db` schemas) |
-| **Development Environment** | GitHub Codespaces (2-Core / 8 GB RAM container) |
+| **Language & Runtime** | Java 21 (LTS) |
+| **Core Frameworks** | Spring Boot 4.2.0, Spring Cloud 2026.0.0, Spring Security |
+| **Service Mesh & Routing** | Spring Cloud Gateway (WebFlux), Netflix Eureka, Spring Cloud OpenFeign |
+| **Generative AI** | Spring AI 2.1.0, Google Gemini (`gemini-2.5-flash` / `gemini-2.0-flash`) |
+| **Document Processing** | Apache PDFBox (Extraction), OpenPDF (Report Generation) |
+| **Persistence** | Spring Data JPA, Hibernate, H2 File-Based Database |
+| **Security & Auth** | JJWT (HS384), BCrypt Password Hashing, Stateful `jti` Blacklisting |
+| **Build & Automation** | Maven Multi-Module Wrapper (`./mvnw`), Bash & PowerShell Orchestration |
 
 ---
 
-## System Architecture
+## Microservices & Ports
 
-```text
-                        ┌──────────────────────┐
-                        │   Client / Browser   │
-                        │  (Swagger / Postman) │
-                        └──────────┬───────────┘
-                                   │ HTTP + Bearer JWT
-                                   ▼
-                        ┌──────────────────────┐
-                        │     api-gateway      │◄──────┐
-                        │     (Port 8080)      │       │ Service Discovery
-                        └────┬────────────┬────┘       │
-                             │            │            │
-            ┌────────────────┘            └────────────┼───────────┐
-            ▼                                          ▼           │
-┌───────────────────────┐                  ┌───────────────────────┴──┐
-│   user-auth-service   │◄───OpenFeign────►│    finance-ai-service    │
-│      (Port 8081)      │   Fetch Profile  │       (Port 8082)        │
-└───────────┬───────────┘                  └──────┬─────────────┬─────┘
-            │                                     │             │
-            ▼                                     ▼             ▼
-      ┌───────────┐                         ┌───────────┐ ┌───────────┐
-      │  user_db  │                         │finance_db │ │ Gemini AI │
-      └───────────┘                         └───────────┘ └───────────┘
-                                                  ▲
-                                                  │ Registers
-                                         ┌────────┴────────┐
-                                         │  eureka-server  │
-                                         │   (Port 8761)   │
-                                         └─────────────────┘
-
-```
-
-### Microservices Overview
-
-| # | Service | Port | Heap Limit | Responsibility |
-| --- | --- | --- | --- | --- |
-| **1** | `eureka-server` | `8761` | `256m` | Service registry and health monitoring. |
-| **2** | `api-gateway` | `8080` | `256m` | Single entry point, CORS, JWT validation filter, and downstream `X-User-Id` header injection. |
-| **3** | `user-auth-service` | `8081` | `384m` | User registration, login, server-side logout (`jti` revocation), and financial profile management (annual salary, tax regime). |
-| **4** | `finance-ai-service` | `8082` | `512m` | Multi-bank PDF parsing, PII masking, AI categorization, Indian tax computation, report persistence, and OpenPDF brief generation. |
+| Module | Artifact / Package | Port | JVM Heap Cap | Responsibility |
+| :--- | :--- | :---: | :---: | :--- |
+| `eureka-server` | `com.shrysth.finsight.eureka_server` | `8761` | `256 MB` | Service registry and health monitoring |
+| `api-gateway` | `com.shrysth.finsight.api_gateway` | `8080` | `256 MB` | Single entry point, routing, reactive JWT verification |
+| `user-auth-service` | `com.shrysth.finsight.user_auth_service` | `8081` | `384 MB` | User accounts, financial profiles, JWT issuance & logout revocation |
+| `finance-ai-service` | `com.shrysth.finsight.finance_ai_service` | `8082` | `512 MB` | PDF parsing, PII masking, Gemini categorization, tax engine, PDF reports |
 
 ---
 
-## Project Structure
+## FY 2026–27 Indian Income Tax Engine
 
-```text
-finsight-ai/
-├── .devcontainer/
-│   └── devcontainer.json          # GitHub Codespaces Java 21 + Maven setup
-├── eureka-server/                 # Service Discovery (Port 8761)
-├── api-gateway/                   # Edge Router & JWT Security Filter (Port 8080)
-├── user-auth-service/             # Auth & User Financial Profile (Port 8081)
-├── finance-ai-service/            # PDFBox + Spring AI + Tax Engine + OpenPDF (Port 8082)
-├── scripts/
-│   ├── start-all.sh               # Starts all 4 services with memory caps (-Xmx)
-│   └── stop-all.sh                # Gracefully stops all running services
-├── pom.xml                        # Multi-module parent POM
-├── ARCHITECTURE.md                # Detailed schema & system design reference
-└── README.md
+`IndianTaxService` computes and compares exact tax liabilities across both Indian tax regimes, factoring in standard deductions, age-based basic exemption limits, Section 87A rebates, and a 4% Health & Education Cess:
 
-```
+| Feature | New Tax Regime (Default — FY 2026–27) | Old Tax Regime (Optional) |
+| :--- | :--- | :--- |
+| **Standard Deduction** | ₹75,000 | ₹50,000 |
+| **Chapter VI-A & HRA Deductions** | Not applicable | Supported (`80C`, `80D`, `HRA` / other exemptions) |
+| **Tax Slabs** | • ₹0 – ₹4,00,000: **Nil**<br>• ₹4,00,001 – ₹8,00,000: **5%**<br>• ₹8,00,001 – ₹12,00,000: **10%**<br>• ₹12,00,001 – ₹16,00,000: **15%**<br>• ₹16,00,001 – ₹20,00,000: **20%**<br>• ₹20,00,001 – ₹24,00,000: **25%**<br>• Above ₹24,00,000: **30%** | Age-tiered (`BELOW_60`, `SENIOR_60_TO_80`, `SUPER_SENIOR_ABOVE_80`):<br>• Up to ₹2.5L / ₹3L / ₹5L: **Nil**<br>• Up to ₹5,00,000: **5%**<br>• ₹5,00,001 – ₹10,00,000: **20%**<br>• Above ₹10,00,000: **30%** |
+| **Section 87A Rebate** | Zero tax up to ₹12,00,000 taxable income | Zero tax up to ₹5,00,000 taxable income |
+| **Cess** | 4% Health & Education Cess | 4% Health & Education Cess |
 
 ---
 
-## REST API Reference (14 Endpoints)
+## API Reference (via API Gateway `:8080`)
 
-All client requests route through `http://localhost:8080`.
+### Authentication & User Profile (`/api/users/**`)
 
-### 1. Authentication & User Profile (`user-auth-service`)
+| Method | Endpoint | Auth Required | Description |
+| :--- | :--- | :---: | :--- |
+| `POST` | `/api/users/register` | No | Register a user with salary, age group, and preferred tax regime |
+| `POST` | `/api/users/login` | No | Authenticate credentials and receive an HS384 JWT |
+| `GET` | `/api/users/profile` | **Yes** | Retrieve the authenticated user's profile (`X-User-Id` injected by Gateway) |
+| `PUT` | `/api/users/profile` | **Yes** | Update annual salary, age group, or preferred tax regime |
+| `POST` | `/api/users/logout` | **Yes** | Revoke the active JWT `jti` immediately in the database |
 
-| Method | Endpoint | Auth | Description |
-| --- | --- | --- | --- |
-| `POST` | `/api/v1/auth/register` | Public | Register a new user with initial `annualSalary` and `preferredTaxRegime` (`NEW`/`OLD`). Returns JWT. |
-| `POST` | `/api/v1/auth/login` | Public | Authenticate user credentials and issue a signed JWT. |
-| `POST` | `/api/v1/auth/logout` | Bearer JWT | Revoke current JWT (`jti`) in `revoked_tokens` table for true server-side logout. |
-| `GET` | `/api/v1/auth/validate` | Internal | Validates token signature and checks revocation status for `api-gateway`. |
-| `GET` | `/api/v1/users/profile` | Bearer JWT | Retrieve logged-in user details, annual salary, and tax regime preference. |
-| `PUT` | `/api/v1/users/profile` | Bearer JWT | Update annual salary, age group, or tax regime preference. |
+### Financial Intelligence & Tax Simulation (`/api/v1/finance/**`)
 
-### 2. PDF Analysis, Tax Engine & Reports (`finance-ai-service`)
-
-| Method | Endpoint | Auth | Description |
-| --- | --- | --- | --- |
-| `POST` | `/api/v1/finance/analyze-and-download` | Bearer JWT | **Primary Endpoint:** Upload 1+ bank PDFs (`files[]`, `bankNames[]`, optional `passwords[]`), analyze via AI + Tax Engine, and immediately download `Financial_Tax_Brief.pdf`. |
-| `POST` | `/api/v1/finance/analyze` | Bearer JWT | Same analysis pipeline as above, returning structured JSON (`ReportSummaryDTO`) instead of a binary PDF. |
-| `GET` | `/api/v1/finance/reports` | Bearer JWT | List all previously generated financial briefs for the authenticated user. |
-| `GET` | `/api/v1/finance/reports/{reportId}` | Bearer JWT | Retrieve full JSON analytics, category splits, and AI recommendations for a saved report. |
-| `GET` | `/api/v1/finance/reports/{reportId}/download` | Bearer JWT | Re-generate and download the formatted `.pdf` brief from saved database records. |
-| `GET` | `/api/v1/finance/reports/{reportId}/transactions` | Bearer JWT | List itemized AI-categorized transactions (supports `?category=` and `?bank=` filters). |
-| `POST` | `/api/v1/finance/tax/simulate` | Bearer JWT | Standalone "What-If" Indian Income Tax simulator comparing Old vs. New Regime liabilities. |
-| `DELETE` | `/api/v1/finance/reports/{reportId}` | Bearer JWT | Delete a saved financial report and its associated transactions. |
+| Method | Endpoint | Auth Required | Description |
+| :--- | :--- | :---: | :--- |
+| `POST` | `/api/v1/finance/tax/simulate` | **Yes** | Compare Old vs. New Regime tax liability and optimal savings |
+| `POST` | `/api/v1/finance/statements/upload` | **Yes** | Upload a PDF bank statement (`multipart/form-data`) for AI categorization & tax analysis |
+| `GET` | `/api/v1/finance/reports` | **Yes** | List all generated financial reports for the authenticated user |
+| `GET` | `/api/v1/finance/reports/{reportId}` | **Yes** | Fetch full report details, category summaries, and categorized transactions |
+| `GET` | `/api/v1/finance/reports/{reportId}/pdf` | **Yes** | Download the formatted executive PDF report (`application/pdf`) |
 
 ---
 
-## Indian Income Tax Calculation Logic (Salaried)
+## Getting Started
 
-The deterministic tax engine computes liabilities prior to AI narrative generation. Under the **New Tax Regime (u/s 115BAC)** for salaried individuals (including the **₹75,000 Standard Deduction**):
+### Prerequisites
 
-| Net Taxable Income Slab | Tax Rate |
-| --- | --- |
-| Up to ₹4,00,000 | Nil |
-| ₹4,00,001 – ₹8,00,000 | 5% |
-| ₹8,00,001 – ₹12,00,000 | 10% |
-| ₹12,00,001 – ₹16,00,000 | 15% |
-| ₹16,00,001 – ₹20,00,000 | 20% |
-| ₹20,00,001 – ₹24,00,000 | 25% |
-| Above ₹24,00,000 | 30% |
+* **Java 21** (`java -version`)
+* **Maven 3.9+** (or the included `./mvnw` / `mvnw.cmd` wrapper)
+* **Google Gemini API Key** (from [Google AI Studio](https://aistudio.google.com/))
 
-*Applies Section 87A rebate (zero tax up to ₹12,00,000 net taxable income) and adds **4% Health & Education Cess** on payable tax, then divides remaining liability by remaining financial year months to recommend a monthly tax-saving reserve.*
+### Environment Variables
 
----
-
-## Getting Started in GitHub Codespaces ($0 Setup)
-
-### 1. Prerequisites
-
-* A GitHub account (Free tier provides 120 core-hours/month).
-* A free **Google Gemini API Key** from [Google AI Studio](https://aistudio.google.com/).
-
-### 2. Launch Codespace
-
-1. Click **Code → Codespaces → Create codespace on main**.
-2. Select the **2-core (8 GB RAM)** machine type to maximize free monthly hours and comfortably fit all 4 JVMs (~1.5 GB total RAM).
-
-### 3. Configure Environment Variables
-
-Create a `.env` file in the project root (already git-ignored):
+Set the following variables in your shell or a root `.env` file (ignored by Git):
 
 ```bash
-GEMINI_API_KEY=your_google_ai_studio_api_key_here
-JWT_SECRET=your_256_bit_base64_encoded_secret_key_here
+export JWT_SECRET="your-256-bit-or-384-bit-base64-secret-key-here"
+export GEMINI_API_KEY="your-google-gemini-api-key"
 
 ```
 
-### 4. Build & Run All Microservices
+---
 
+### Option 1: GitHub Codespaces / Linux / macOS (One-Command Startup)
+
+1. **Clone the repository:**
 ```bash
-# Build all 4 Maven modules
-mvn clean package -DskipTests
+git clone [https://github.com/Shrysth/FinSight-AI.git](https://github.com/Shrysth/FinSight-AI.git)
+cd FinSight-AI
 
-# Start Eureka, Gateway, Auth Service, and Finance AI Service with memory caps
-chmod +x scripts/*.sh
+```
+
+
+2. **Make orchestration scripts executable and start all 4 microservices:**
+```bash
+chmod +x mvnw scripts/*.sh
 ./scripts/start-all.sh
 
 ```
 
-Verify all services are registered by opening the Eureka Dashboard on forwarded port **`8761`**.
 
----
-
-## Quick Test Workflow (End-to-End)
-
-1. **Register a User (Annual Salary: ₹16,00,000):**
-```bash
-curl -X POST http://localhost:8080/api/v1/auth/register \
-  -H "Content-Type: application/json" \
-  -d '{
-    "fullName": "Rahul Sharma",
-    "email": "rahul@example.com",
-    "password": "Password@123",
-    "annualSalary": 1600000,
-    "preferredTaxRegime": "NEW"
-  }'
-
-```
-
-
-2. **Upload Bank PDFs & Download Custom Financial Brief PDF:**
-```bash
-curl -X POST http://localhost:8080/api/v1/finance/analyze-and-download \
-  -H "Authorization: Bearer <YOUR_JWT_TOKEN>" \
-  -F "files=@sample-sbi.pdf" \
-  -F "bankNames=SBI" \
-  -F "files=@sample-icici.pdf" \
-  -F "bankNames=ICICI" \
-  --output Financial_Tax_Brief.pdf
-
-```
-
-
-3. **Stop Services & Save Codespace Hours:**
+`start-all.sh` builds all modules (`-DskipTests`), starts Eureka (`8761`), waits until service discovery is healthy, and launches `user-auth-service` (`8081`), `finance-ai-service` (`8082`), and `api-gateway` (`8080`) in the background with logs written to `.run/*.log`.
+3. **Verify Eureka Service Registration:**
+Open `http://localhost:8761` (or forward port `8761` in Codespaces) to confirm `API-GATEWAY`, `USER-AUTH-SERVICE`, and `FINANCE-AI-SERVICE` are `UP`.
+4. **Stop all services cleanly:**
 ```bash
 ./scripts/stop-all.sh
 
 ```
 
 
-*(Remember to stop or delete inactive Codespaces from `github.com/codespaces` to preserve your free storage quota.)*
 
 ---
 
-## License
+### Option 2: Windows Local Development
 
-This project is open-source and available under the [MIT License](https://www.google.com/search?q=LICENSE).
+1. **Build all modules from the repository root (`cmd` or PowerShell):**
+```powershell
+.\mvnw.cmd clean package -DskipTests
 
 ```
+
+
+2. **Start each microservice in a dedicated terminal window (in order):**
+```powershell
+# Terminal 1 — Eureka Discovery Server (:8761)
+java -Xmx256m -XX:+UseSerialGC -jar eureka-server\target\eureka-server-0.0.1-SNAPSHOT.jar
+
+# Terminal 2 — User Auth Service (:8081)
+java -Xmx384m -XX:+UseSerialGC -jar user-auth-service\target\user-auth-service-0.0.1-SNAPSHOT.jar
+
+# Terminal 3 — Finance AI Service (:8082)
+java -Xmx512m -XX:+UseSerialGC -jar finance-ai-service\target\finance-ai-service-0.0.1-SNAPSHOT.jar
+
+# Terminal 4 — API Gateway (:8080)
+java -Xmx256m -XX:+UseSerialGC -jar api-gateway\target\api-gateway-0.0.1-SNAPSHOT.jar
+
+```
+
+
+
+---
+
+## End-to-End Quick Test (`cURL`)
+
+```bash
+# 1. Register a user
+curl -s -X POST http://localhost:8080/api/users/register \
+  -H "Content-Type: application/json" \
+  -d '{
+    "username": "shrysth",
+    "fullName": "Shrysth Shukla",
+    "email": "shrysth@example.com",
+    "password": "StrongPass123!",
+    "annualSalary": 1450000,
+    "preferredTaxRegime": "NEW",
+    "ageGroup": "BELOW_60"
+  }'
+
+# 2. Login and capture JWT
+TOKEN=$(curl -s -X POST http://localhost:8080/api/users/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"shrysth","password":"StrongPass123!"}' | grep -o '"token":"[^"]*"' | cut -d'"' -f4)
+
+# 3. Simulate FY 2026-27 Income Tax (Old vs. New Regime)
+curl -s -X POST http://localhost:8080/api/v1/finance/tax/simulate \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{
+    "grossAnnualIncome": 1450000,
+    "ageGroup": "BELOW_60",
+    "section80CDeduction": 150000,
+    "section80DDeduction": 25000,
+    "hraOrOtherDeductions": 180000
+  }'
+
+# 4. Upload a PDF Bank Statement for AI Categorization & Report Generation
+curl -s -X POST http://localhost:8080/api/v1/finance/statements/upload \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "file=@/path/to/bank-statement.pdf"
+
+```
+
+---
+
+## Project Structure
+
+```text
+FinSight-AI/
+├── pom.xml                     # Root Maven multi-module parent POM
+├── mvnw / mvnw.cmd             # Maven Wrapper scripts
+├── scripts/
+│   ├── start-all.sh            # Sequential build & memory-capped startup script
+│   └── stop-all.sh             # Graceful PID-based shutdown script
+├── eureka-server/              # Netflix Eureka discovery server (:8761)
+├── api-gateway/                # Spring Cloud Gateway WebFlux + JWT filter (:8080)
+├── user-auth-service/          # Auth, profiles, HS384 JWT & revocation (:8081)
+└── finance-ai-service/         # PDFBox, PII masker, Gemini AI, Tax Engine & OpenPDF (:8082)
+
+```
+
+---
+
+## Author
+
+**Shrysth Shukla**
+
+Backend & Cloud Microservices Engineer — Java | Spring Boot | Spring Cloud | Generative AI
 
 ```
