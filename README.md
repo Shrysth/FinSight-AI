@@ -1,4 +1,4 @@
-```markdown
+
 # FinSight AI — Intelligent Personal Finance & Indian Tax Analytics Platform
 
 **FinSight AI** is a cloud-native, microservices-based financial intelligence platform built with **Java 21**, **Spring Boot 4.2.0**, **Spring Cloud 2026.0.0**, and **Spring AI 2.1.0 (Google Gemini)**. It ingests raw PDF bank statements, sanitizes sensitive PII before LLM inference, categorizes transactions using structured AI outputs, compares Indian Income Tax liabilities under the **Old vs. New Tax Regimes (FY 2026–27)**, and generates downloadable executive PDF financial reports.
